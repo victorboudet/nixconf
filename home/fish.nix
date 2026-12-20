@@ -8,8 +8,12 @@
     shellAbbrs = {
       # system
       rebuild = "sudo nixos-rebuild switch --flake ~/nixconf#legion";
-      rebuild-test = "sudo nixos-rebuild test --flake ~/nixconf#legion";
-      update = "nix flake update --flake ~/nixconf";
+      rebuild-test = "sudo nixos-rebuild test --flake ~/nixconf#legion"; # live now, not the boot default
+      preflight = "bash ~/nixconf/scripts/preflight.sh";
+      # One input at a time, so a regression points at one change: type the input name
+      # where the cursor lands (nixpkgs, home-manager...). `update-all` bumps everything.
+      update = { expansion = "nix flake update % --flake ~/nixconf"; setCursor = true; };
+      update-all = "nix flake update --flake ~/nixconf";
       clean = "sudo nix-collect-garbage --delete-older-than 14d";
       # agents
       a = "agent";

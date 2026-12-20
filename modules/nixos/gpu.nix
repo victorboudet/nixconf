@@ -30,7 +30,11 @@
   hardware.nvidia-container-toolkit.enable = true;
   specialisation.battery-saver.configuration = {
     hardware.nvidia-container-toolkit.enable = lib.mkForce false;
+    environment.etc."agent-hub/profile".text = lib.mkForce "battery-saver";
   };
+
+  # Which boot entry is running, for `agent gpu` and the panel.
+  environment.etc."agent-hub/profile".text = "default";
 
   # Stable names for the two GPUs: /dev/dri/igpu and /dev/dri/dgpu.
   # (by-path names contain ':' which breaks AQ_DRM_DEVICES.)

@@ -7,9 +7,10 @@ let
     name = "hub-wallpaper";
     runtimeInputs = with pkgs; [ swaybg findutils coreutils procps ];
     text = ''
-      # Random picture from ~/Pictures/Wallpapers or ~/Pictures/Camera, else a plain background.
+      # Random picture from ~/Pictures/Wallpapers (only pictures you put there on purpose),
+      # else a plain background.
       pkill -x swaybg || true
-      pic=$(find "$HOME/Pictures/Wallpapers" "$HOME/Pictures/Camera" -type f \
+      pic=$(find "$HOME/Pictures/Wallpapers" -type f \
         \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' \) 2>/dev/null | shuf -n 1 || true)
       if [ -n "$pic" ]; then
         swaybg -i "$pic" -m fill &
@@ -19,28 +20,42 @@ let
     '';
   };
 
-  # Your old picture.sh: a webcam shot at login, saved to ~/Pictures/Camera.
+  # Your old picture.sh: a webcam shot, saved to ~/Pictures/Camera (private, kept 30 days).
+  # Off by default: set `selfieAtLogin = true` just below to take one at every login,
+  # or run `hub-selfie` yourself.
+  # Camera shots are never used as wallpapers.
   selfie = pkgs.writeShellApplication {
     name = "hub-selfie";
-    runtimeInputs = with pkgs; [ mpv coreutils ];
+    runtimeInputs = with pkgs; [ mpv coreutils findutils ];
     text = ''
       cam=/dev/v4l/by-id/usb-8SSC21Q29968V1SR54N601S_Integrated_Camera_01.00.00-video-index0
-      [ -e "$cam" ] || exit 0
+      out="$HOME/Pictures/Camera"
+      [ -e "$cam" ] || { echo "hub-selfie: no camera at $cam" >&2; exit 0; }
+      install -d -m 0700 "$out"
       dir=$(mktemp -d)
-      mkdir -p "$HOME/Pictures/Camera"
-      (cd "$dir" && mpv "av://v4l2:$cam" --vo=image --frames=5 --really-quiet) || true
-      [ -f "$dir/00000005.jpg" ] && mv "$dir/00000005.jpg" "$HOME/Pictures/Camera/$(date '+%F_%H-%M-%S').jpg"
-      rm -rf "$dir"
+      trap 'rm -rf "$dir"' EXIT
+      (cd "$dir" && timeout 15 mpv "av://v4l2:$cam" --vo=image --frames=5 --really-quiet) || true
+      if [ -f "$dir/00000005.jpg" ]; then
+        install -m 0600 "$dir/00000005.jpg" "$out/$(date '+%F_%H-%M-%S').jpg"
+      fi
+      find "$out" -maxdepth 1 -type f -name '*.jpg' -mtime +30 -delete
     '';
   };
+  selfieAtLogin = false;
 
   screenshot = pkgs.writeShellApplication {
     name = "hub-screenshot";
     runtimeInputs = with pkgs; [ grim slurp wl-clipboard libnotify coreutils ];
     text = ''
       dir="$HOME/Pictures/Screenshots"; mkdir -p "$dir"
-      file="$dir/$(date '+%F_%H-%M-%S').png"
-      if [ "''${1:-region}" = "full" ]; then grim "$file"; else grim -g "$(slurp)" "$file"; fi
+      file="$dir/$(date '+%F_%H-%M-%S.%3N').png"
+      if [ "''${1:-region}" = "full" ]; then
+        grim "$file"
+      else
+        geometry=$(slurp) || exit 0   # Esc in slurp = cancelled, take nothing
+        [ -n "$geometry" ] || exit 0
+        grim -g "$geometry" "$file"
+      fi
       wl-copy < "$file"
       notify-send -a screenshot "Screenshot" "Copied, saved to $file"
     '';
@@ -75,10 +90,38 @@ in
     fontSize = palette.fonts.size;
   } // palette.ui);
 
-  # Quickshell config is linked straight from this repo (not copied to the store):
-  # edit ~/nixconf/home/quickshell/*.qml and the shell reloads instantly, no rebuild.
-  xdg.configFile."quickshell".source =
-    config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/nixconf/home/quickshell";
+  # Quickshell config comes from the store, like everything else: it follows rebuilds and
+  # rollbacks, and editing or checking out the repo does not change the running shell.
+  # To hack on it live:  systemctl --user stop quickshell; qs -p ~/nixconf/home/quickshell
+  xdg.configFile."quickshell".source = ./quickshell;
+
+  # Supervised, so a crash does not take the bar, launcher and notifications away.
+  systemd.user.services.quickshell = {
+    Unit = {
+      Description = "Quickshell (bar, launcher, notifications, agent panel)";
+      PartOf = [ "hyprland-session.target" ];
+      After = [ "hyprland-session.target" ];
+      X-Restart-Triggers = [ "${./quickshell}" ];
+    };
+    Service = {
+      ExecStart = "${pkgs.quickshell}/bin/qs";
+      Restart = "on-failure";
+      RestartSec = 2;
+    };
+    Install.WantedBy = [ "hyprland-session.target" ];
+  };
+
+  systemd.user.services.hub-selfie = lib.mkIf selfieAtLogin {
+    Unit = {
+      Description = "Webcam shot at login";
+      After = [ "hyprland-session.target" ];
+    };
+    Service = {
+      Type = "oneshot";
+      ExecStart = "${selfie}/bin/hub-selfie";
+    };
+    Install.WantedBy = [ "hyprland-session.target" ];
+  };
 
   # ---- Terminal ---------------------------------------------------------------------------
   programs.kitty = {
@@ -162,15 +205,19 @@ in
 
   services.hyprpolkitagent.enable = true;
 
+  # Config only: the hypridle user service itself comes from NixOS (programs.hyprlock
+  # enables it), so there is exactly one unit. Its PATH has hyprland, hyprlock and procps;
+  # anything else is called by absolute path.
   services.hypridle = {
     enable = true;
+    package = null;
     settings = {
       general = {
         lock_cmd = "pidof hyprlock || hyprlock";
         before_sleep_cmd = "loginctl lock-session";
       };
       listener = [
-        { timeout = 240; on-timeout = "brightnessctl -s set 10%"; on-resume = "brightnessctl -r"; }
+        { timeout = 240; on-timeout = "${pkgs.brightnessctl}/bin/brightnessctl -s set 10%"; on-resume = "${pkgs.brightnessctl}/bin/brightnessctl -r"; }
         { timeout = 300; on-timeout = "loginctl lock-session"; }
         { timeout = 1200; on-timeout = "systemctl suspend"; }
       ];

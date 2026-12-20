@@ -3,3 +3,16 @@ result-*
 *.qcow2
 *.img
 .direnv/
+
+# Never commit secrets. The public key in keys/ and flake.lock stay tracked.
+.env
+.env.*
+*.key
+*.pem
+*.age
+*.gpg
+id_*
+!keys/*.pub
+secrets/
+*password*
+*.token

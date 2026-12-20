@@ -39,9 +39,10 @@ local agentPanel  = "qs ipc call agents toggle"
 
 hl.on("hyprland.start", function()
     -- Hand the session environment to systemd, start the user services (polkit agent, hypridle...).
+    -- That target also starts Quickshell (bar, launcher, notifications, agent panel) as a
+    -- supervised service, and the login webcam shot if you turned it on (home/default.nix).
     hl.exec_cmd("dbus-update-activation-environment --systemd --all && systemctl --user start hyprland-session.target")
-    hl.exec_cmd("qs")                           -- bar, launcher, notifications, agent panel
-    hl.exec_cmd("hub-selfie; hub-wallpaper")    -- your webcam shot at login, then a random wallpaper
+    hl.exec_cmd("hub-wallpaper")                -- random picture from ~/Pictures/Wallpapers
 end)
 
 

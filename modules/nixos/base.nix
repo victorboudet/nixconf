@@ -7,7 +7,8 @@
     settings = {
       experimental-features = [ "nix-command" "flakes" ];
       auto-optimise-store = true;
-      trusted-users = [ "root" "@wheel" ];
+      # No `trusted-users = [ "@wheel" ]`: that is root-equivalent, and the desktop user
+      # is in wheel. Builds and the caches below work without it (default: root only).
       # CUDA is unfree, so the official cache does not build it. Without these,
       # ollama-cuda & co. would be compiled locally (hours).
       substituters = [
@@ -49,6 +50,13 @@
   };
 
   zramSwap.enable = true;
+
+  # Snapshots live on the same disk; a scrub at least detects silent corruption.
+  services.btrfs.autoScrub = {
+    enable = true;
+    interval = "monthly";
+    fileSystems = [ "/" ];
+  };
 
   # ---- Base system ---------------------------------------------------------------
   networking.networkmanager.enable = true;

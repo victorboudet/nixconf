@@ -27,6 +27,7 @@ PanelWindow {
         signal clicked()
         implicitWidth: t.implicitWidth + 18
         implicitHeight: 26
+        opacity: enabled ? 1 : 0.4
         radius: Theme.radius - 2
         color: a.containsMouse ? Theme.overlay : Theme.surface
         border.color: a.containsMouse ? Theme.accent : Theme.border
@@ -75,9 +76,24 @@ PanelWindow {
                 Mono { text: "agent hub"; color: Theme.accent; font.bold: true }
                 Item { Layout.fillWidth: true }
                 Mono {
-                    text: Hub.running + "/" + Hub.vms.length + " running"
-                    color: Theme.muted
+                    text: Hub.stale ? "state unknown" : Hub.running + "/" + Hub.vms.length + " running"
+                    color: Hub.stale ? Theme.yellow : Theme.muted
                     font.pixelSize: Theme.fontSize - 2
+                }
+            }
+
+            // errors: a failed status read (stale data, actions disabled) or a failed action
+            Repeater {
+                model: [Hub.error, Hub.actionError].filter(e => e !== "")
+                delegate: Mono {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    text: modelData
+                    color: Theme.red
+                    font.pixelSize: Theme.fontSize - 2
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 3
+                    elide: Text.ElideRight
                 }
             }
 
@@ -91,6 +107,8 @@ PanelWindow {
                     required property var modelData
                     readonly property bool up: modelData.state === "active"
                     readonly property bool busy: ["activating", "deactivating", "reloading"].includes(modelData.state)
+                    // Only offer actions on a fresh, known state.
+                    readonly property bool known: !Hub.stale && modelData.state !== "unknown"
                     Layout.fillWidth: true
                     spacing: 6
 
@@ -126,18 +144,20 @@ PanelWindow {
                         Layout.leftMargin: 16
                         spacing: 6
                         Btn {
+                            enabled: vm.known
                             text: vm.up || vm.busy ? "stop" : "start"
                             textColor: vm.up ? Theme.red : Theme.green
                             onClicked: Hub.run([vm.up || vm.busy ? "stop" : "start", vm.modelData.name])
                         }
                         Btn {
+                            enabled: vm.known
                             text: "attach"
                             textColor: Theme.accent
-                            onClicked: { Hub.run(["term", vm.modelData.name]); Ui.agentsOpen = false }
+                            onClicked: { Hub.launch(["term", vm.modelData.name]); Ui.agentsOpen = false }
                         }
                         Btn {
                             text: "files"
-                            onClicked: { Hub.run(["files", vm.modelData.name]); Ui.agentsOpen = false }
+                            onClicked: { Hub.launch(["files", vm.modelData.name]); Ui.agentsOpen = false }
                         }
                         Mono {
                             Layout.leftMargin: 4
@@ -162,11 +182,14 @@ PanelWindow {
                 Mono { text: "ollama"; font.bold: true }
                 Mono {
                     Layout.fillWidth: true
-                    text: Hub.ollama === "active" ? "serving on :11434" : "stopped"
+                    text: (Hub.ollama === "active" ? "serving on :11434"
+                           : Hub.ollama === "unknown" ? "state unknown" : Hub.ollama)
+                          + (Hub.profile === "battery-saver" ? " · cpu only" : "")
                     color: Theme.muted
                     font.pixelSize: Theme.fontSize - 2
                 }
                 Btn {
+                    enabled: Hub.ollama !== "unknown"
                     text: Hub.ollama === "active" ? "stop" : "start"
                     textColor: Hub.ollama === "active" ? Theme.red : Theme.green
                     onClicked: Hub.run(["ollama", "toggle"])
@@ -183,9 +206,19 @@ PanelWindow {
                 Mono { text: "rtx 5070 ti"; font.bold: true }
                 Mono {
                     Layout.fillWidth: true
-                    text: Hub.gpu === "active" ? "awake"
-                        : Hub.gpu === "suspended" ? "asleep (0 W)"
-                        : "off (battery-saver boot)"
+                    // PCI runtime PM state only; it says nothing exact about power draw.
+                    text: {
+                        switch (Hub.gpu) {
+                        case "active": return "awake"
+                        case "suspended": return "asleep"
+                        case "suspending": return "going to sleep"
+                        case "resuming": return "waking up"
+                        case "absent": return Hub.profile === "battery-saver"
+                            ? "off (battery-saver boot)" : "not found"
+                        case "unsupported": return "no runtime power management"
+                        default: return "state unknown (" + Hub.gpu + ")"
+                        }
+                    }
                     color: Theme.muted
                     font.pixelSize: Theme.fontSize - 2
                 }

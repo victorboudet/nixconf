@@ -26,6 +26,7 @@ in
   # Login screen: minimal TUI greeter, then Hyprland.
   services.greetd = {
     enable = true;
+    useTextGreeter = true; # keeps boot messages from drawing over tuigreet
     settings.default_session = {
       user = "greeter";
       command = lib.concatStringsSep " " [

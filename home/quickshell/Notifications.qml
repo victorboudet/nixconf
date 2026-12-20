@@ -5,15 +5,20 @@ import QtQuick
 import QtQuick.Layouts
 
 // Notification daemon + popups (top right). Click a card to dismiss it.
+// Timeouts follow the freedesktop spec: -1 = our default, 0 = stays until dismissed,
+// >0 = milliseconds (capped at maxTimeout). Critical ones stay until dismissed.
 Scope {
     id: root
+
+    readonly property int defaultTimeout: 6000
+    readonly property int maxTimeout: 30000
+    readonly property int maxVisible: 5
 
     NotificationServer {
         id: server
         actionsSupported: true
         bodySupported: true
         bodyMarkupSupported: true
-        imageSupported: true
         onNotification: n => { n.tracked = true }
     }
 
@@ -34,7 +39,8 @@ Scope {
             spacing: 8
 
             Repeater {
-                model: server.trackedNotifications
+                // newest last; only the newest few are shown so the stack stays on screen
+                model: server.trackedNotifications.values.slice(-root.maxVisible)
 
                 delegate: Rectangle {
                     id: card
@@ -48,14 +54,15 @@ Scope {
                     border.color: critical ? Theme.red : Theme.border
                     border.width: 1
 
-                    // expire after the app's timeout (or 6 s); critical ones stay
+                    readonly property int timeout: {
+                        const t = Number(card.modelData.expireTimeout)
+                        if (card.critical || t === 0) return 0          // until dismissed
+                        if (!(t > 0)) return root.defaultTimeout        // -1 or missing
+                        return Math.min(t, root.maxTimeout)             // milliseconds
+                    }
                     Timer {
-                        running: !card.critical
-                        interval: {
-                            const t = card.modelData.expireTimeout
-                            if (!(t > 0)) return 6000
-                            return Math.min(t < 100 ? t * 1000 : t, 15000)
-                        }
+                        running: card.timeout > 0
+                        interval: card.timeout
                         onTriggered: card.modelData.expire()
                     }
 

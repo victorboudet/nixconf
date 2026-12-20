@@ -1,4 +1,5 @@
-# One palette for the whole system: Hyprland, hyprlock, Quickshell, kitty, tmux.
+# One palette for the whole system: Hyprland, hyprlock, Quickshell, kitty, and tmux in
+# the agent VMs (restart a VM to pick up a change there).
 # "Minimal mono" base (near-black, flat) with Tokyo Night accents.
 # Change a value here, rebuild, and everything follows.
 {

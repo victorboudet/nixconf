@@ -73,38 +73,7 @@ PanelWindow {
     readonly property bool charging: battery && (battery.state === UPowerDeviceState.Charging
                                               || battery.state === UPowerDeviceState.FullyCharged)
 
-    property int cpu: 0
-    property int mem: 0
-    property var lastCpu: null
-    property string ssid: ""
-
-    Process {
-        id: stats
-        command: ["sh", "-c", "head -1 /proc/stat; grep -E '^(MemTotal|MemAvailable):' /proc/meminfo"]
-        stdout: StdioCollector {
-            onStreamFinished: {
-                const lines = text.trim().split("\n")
-                const f = lines[0].trim().split(/\s+/).slice(1).map(Number)
-                const idle = f[3] + f[4]
-                const total = f.reduce((a, b) => a + b, 0)
-                if (bar.lastCpu) {
-                    const dt = total - bar.lastCpu.total
-                    if (dt > 0) bar.cpu = Math.round(100 * (1 - (idle - bar.lastCpu.idle) / dt))
-                }
-                bar.lastCpu = { idle, total }
-                const kb = l => Number(l.split(/\s+/)[1])
-                bar.mem = Math.round(100 * (1 - kb(lines[2]) / kb(lines[1])))
-            }
-        }
-    }
-    Timer { interval: 2000; running: true; repeat: true; triggeredOnStart: true; onTriggered: stats.running = true }
-
-    Process {
-        id: wifi
-        command: ["sh", "-c", "nmcli -t -f ACTIVE,SSID dev wifi 2>/dev/null | grep '^yes:' | head -1 | cut -d: -f2-"]
-        stdout: StdioCollector { onStreamFinished: bar.ssid = text.trim() }
-    }
-    Timer { interval: 10000; running: true; repeat: true; triggeredOnStart: true; onTriggered: wifi.running = true }
+    // cpu, mem and network come from the SysStats singleton (one poll for all monitors).
 
     SystemClock { id: clock; precision: SystemClock.Minutes }
 
@@ -116,7 +85,7 @@ PanelWindow {
         Chip {
             label: "λ"
             labelColor: Theme.accent
-            onClicked: Ui.launcherOpen = !Ui.launcherOpen
+            onClicked: Ui.toggleLauncher()
         }
 
         Repeater {
@@ -219,7 +188,7 @@ PanelWindow {
                 id: agentsArea
                 anchors.fill: parent
                 hoverEnabled: true
-                onClicked: { Ui.launcherOpen = false; Ui.agentsOpen = !Ui.agentsOpen }
+                onClicked: Ui.toggleAgents()
             }
         }
 
@@ -227,17 +196,23 @@ PanelWindow {
             label: "gpu"
             labelColor: Hub.gpu === "active" ? Theme.green : Theme.muted
             visible: Hub.gpu !== "absent"
-            onClicked: { Ui.agentsOpen = !Ui.agentsOpen }
+            onClicked: Ui.toggleAgents()
         }
 
-        Chip { icon: "cpu"; iconColor: Theme.muted; label: bar.cpu + "%"; labelColor: bar.cpu > 80 ? Theme.orange : Theme.fg }
-        Chip { icon: "mem"; iconColor: Theme.muted; label: bar.mem + "%"; labelColor: bar.mem > 85 ? Theme.orange : Theme.fg }
+        Chip { icon: "cpu"; iconColor: Theme.muted; label: SysStats.cpu + "%"; labelColor: SysStats.cpu > 80 ? Theme.orange : Theme.fg }
+        Chip { icon: "mem"; iconColor: Theme.muted; label: SysStats.mem + "%"; labelColor: SysStats.mem > 85 ? Theme.orange : Theme.fg }
 
         Chip {
-            icon: "\uf1eb"
-            iconColor: bar.ssid !== "" ? Theme.accent : Theme.muted
-            label: bar.ssid !== "" ? bar.ssid : "offline"
-            labelColor: bar.ssid !== "" ? Theme.fg : Theme.muted
+            // wifi / wired / vpn icon, then the connection name (cut so the clock stays clear)
+            icon: !SysStats.online ? "\uf1eb"
+                : SysStats.netType === "ethernet" ? "\uf0e8"
+                : SysStats.netType === "vpn" || SysStats.netType === "wireguard" ? "\uf023"
+                : "\uf1eb"
+            iconColor: SysStats.online ? Theme.accent : Theme.muted
+            label: !SysStats.online ? "offline"
+                : SysStats.netName.length > 18 ? SysStats.netName.slice(0, 17) + "…"
+                : SysStats.netName
+            labelColor: SysStats.online ? Theme.fg : Theme.muted
             onClicked: Quickshell.execDetached(["nm-connection-editor"])
         }
 
