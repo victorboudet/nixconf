@@ -218,6 +218,8 @@ in
         ForwardX11 no
     '') cfg.vms);
 
+    systemd.services = lib.concatMapAttrs (name: _: { "microvm@${name}".serviceConfig.Type = lib.mkForce "simple"; }) cfg.vms;
+
     # ---- Control without sudo ------------------------------------------------------
     # Lets your user start/stop/restart the declared agent VMs and Ollama (exactly those
     # units, only those verbs) without a password. No local/active-session check: the panel

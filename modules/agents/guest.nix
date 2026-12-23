@@ -97,6 +97,7 @@ in
     shell = pkgs.fish;
     openssh.authorizedKeys.keys = hub.sshKeys;
   };
+  systemd.tmpfiles.rules = [ "d /home/agent 0700 agent users -" ];
   # No sudo, no root login: the agent cannot change its own VM.
   security.sudo.enable = false;
 
