@@ -1,4 +1,4 @@
-{ config, pkgs, lib, palette, ... }:
+{ config, pkgs, lib, palette, osConfig, ... }:
 let
   c = palette.colors;
   h = x: "#${x}";
@@ -60,11 +60,29 @@ let
       notify-send -a screenshot "Screenshot" "Copied, saved to $file"
     '';
   };
+
+  # SUPER+SHIFT+L: lock like SUPER+L, but stay awake (no idle suspend; lid and suspend key
+  # ignored) until you unlock. To leave the laptop running for the phone, even on battery.
+  # Uses hub-awake (modules/nixos/remote); if it was already on, unlocking leaves it on.
+  lockAwake = pkgs.writeShellApplication {
+    name = "hub-lock-awake";
+    runtimeInputs = with pkgs; [ systemd procps libnotify ];
+    text = ''
+      was_on=0
+      if systemctl is-active --quiet hub-awake.service; then was_on=1; fi
+      if ! systemctl start hub-awake.service; then
+        notify-send -u critical "Lock" "Could not block sleep; locking normally"
+      fi
+      pidof hyprlock >/dev/null || hyprlock -c "$HOME/.config/hypr/hyprlock-awake.conf"
+      if [ "$was_on" = 0 ]; then systemctl stop hub-awake.service || true; fi
+    '';
+  };
 in
 {
   imports = [
     ./fish.nix
     ./hypr
+    ./maintenance.nix
   ];
 
   home.username = "admin";
@@ -78,7 +96,7 @@ in
     # desktop plumbing
     quickshell swaybg grim slurp wl-clipboard libnotify brightnessctl playerctl pavucontrol
     networkmanagerapplet
-    wallpaper selfie screenshot
+    wallpaper selfie screenshot lockAwake
     # cli
     eza bat fzf zoxide fastfetch
   ];
@@ -219,7 +237,12 @@ in
       listener = [
         { timeout = 240; on-timeout = "${pkgs.brightnessctl}/bin/brightnessctl -s set 10%"; on-resume = "${pkgs.brightnessctl}/bin/brightnessctl -r"; }
         { timeout = 300; on-timeout = "loginctl lock-session"; }
-        { timeout = 1200; on-timeout = "systemctl suspend"; }
+        # With hub.remote.stayAwakeOnAC: no idle suspend on AC (you may be on it from your phone).
+        {
+          timeout = 1200;
+          on-timeout = lib.optionalString (osConfig.hub.remote.stayAwakeOnAC or false)
+            "${pkgs.systemd}/bin/systemd-ac-power || " + "systemctl suspend";
+        }
       ];
     };
   };

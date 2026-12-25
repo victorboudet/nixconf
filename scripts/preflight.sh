@@ -83,6 +83,11 @@ in {
   wheelTrusted = builtins.elem "@wheel" cfg.nix.settings.trusted-users;
   filterForward = cfg.networking.firewall.filterForward;
   ollamaWildcard = builtins.elem cfg.services.ollama.host [ "0.0.0.0" "::" "[::]" ];
+  remote = cfg.hub.remote.enable;
+  sshEnabled = cfg.services.openssh.enable;
+  sshOpenFirewall = cfg.services.openssh.openFirewall;
+  sshPasswordAuth = cfg.services.openssh.settings.PasswordAuthentication;
+  globalTcpPorts = cfg.networking.firewall.allowedTCPPorts;
   guests = builtins.mapAttrs guestSummary cfg.microvm.vms;
 }
 NIX
@@ -98,6 +103,9 @@ warnings=$(jq -r '
   (if .uid == null then "Host admin UID is dynamically allocated." else empty end),
   (if .filterForward == false then "Review custom forwarding policy. NixOS forward filtering is off." else empty end),
   (if .ollamaWildcard then "Review wildcard Ollama listener and model management access." else empty end),
+  (if .sshEnabled and .sshOpenFirewall then "sshd is open on every interface, not only Tailscale." else empty end),
+  (if .sshEnabled and .sshPasswordAuth != false then "Host sshd accepts passwords." else empty end),
+  (if .remote and (.globalTcpPorts | any(. == 22 or . == 443 or . == 8443 or . == 8080 or . == 8800 or . == 8188)) then "A remote port is open beyond Tailscale." else empty end),
   (if (.guests|length) == 0 then "No declarative agent VMs found." else empty end),
   (.guests | to_entries[] | .key as $vm | .value |
     (if .homeKeys then "\($vm) accepts user-managed SSH keys." else empty end),

@@ -9,7 +9,7 @@ The whole machine is this repo: system, dotfiles, theme, and the agent VMs.
 | **Shell UI** | Custom Quickshell: bar, app launcher, notifications, agent panel |
 | **Look** | Minimal mono + Tokyo Night accents, one palette in `theme/palette.nix` |
 | **Agents** | Claude Code / Codex in **microVMs** (own kernel, own disk, no LAN), on demand |
-| **Local models** | Ollama on the RTX 5070 Ti (CUDA), started on demand; GPU sleeps otherwise |
+| **Local models** | Ollama + ComfyUI on the RTX 5070 Ti (CUDA), Open WebUI on your phone; GPU sleeps when idle |
 | **Disk** | LUKS2 + btrfs (subvolumes), hourly snapshots of `/home` and `/srv/agents` |
 | **Terminal** | kitty + fish + starship (your Tokyo Night prompt) |
 
@@ -26,8 +26,9 @@ modules/nixos/
   base.nix                nix settings, boot, network, audio, docker (rootless), nix-ld
   gpu.nix                 hybrid graphics, dGPU auto-sleep, battery-saver boot entry
   desktop.nix             Hyprland, greeter, fonts, portals, Thunar, Firefox
-  ollama.nix              Ollama (CUDA), not started at boot, + filtering gateway for the VMs
+  ollama.nix              Ollama (CUDA), + filtering gateway for the VMs
   snapshots.nix           btrbk snapshots of /home and /srv/agents
+  remote/                 phone access over Tailscale: sshd, control page, Open WebUI, ComfyUI
 modules/agents/
   default.nix             host side: VMs, isolated network, polkit, `agent` CLI
   guest.nix               inside each VM: user, sshd, tmux, tools
@@ -91,6 +92,41 @@ Or **SUPER+A** for the panel (start/stop/attach/files, Ollama, GPU state).
 **Add an agent:** add an entry under `hub.agents.vms` with a new `index` and a short name (up to 12 chars of `a-z0-9-`), then `rebuild`.
 **Use a local model from an agent:** `OLLAMA_HOST` is already set in every VM (`curl $OLLAMA_HOST/api/tags`).
 
+## Remote (phone)
+
+`modules/nixos/remote` (`hub.remote` in `hosts/legion/default.nix`). It works **from anywhere** (4G, any Wi-Fi) over Tailscale: the phone and the laptop connect directly (WireGuard), or through Tailscale's relays when a network blocks that. No port is open to the internet or the LAN, no VPS is needed, and the agent VMs can't reach any of it.
+
+Whenever the laptop is on, everything is up: Ollama and Open WebUI start at boot (idle, the dGPU stays asleep), and ComfyUI starts on the first image request, then stops after 15 idle minutes.
+
+| From the phone | What |
+|---|---|
+| `https://legion.<tailnet>.ts.net` | **Open WebUI**: chat with the local models, generate and edit images, pull and delete models. "Add to Home Screen" makes it an app |
+| `https://legion.<tailnet>.ts.net:8443` | **control page**: start/stop the VMs, Ollama, Open WebUI, **Stay awake**; the models on the GPU (unload them), ComfyUI (stop it to free VRAM) |
+| `ssh admin@legion` | then `agent attach claude`; detach with `Ctrl-b d`, the agent keeps working |
+
+`<tailnet>` is your tailnet's name: `tailscale status --json | jq -r .MagicDNSSuffix`.
+
+**One-time setup:**
+1. `rebuild`, then `sudo tailscale up` and open the URL it prints.
+2. In the Tailscale admin console, under DNS: keep **MagicDNS** on and turn on **HTTPS Certificates**. `hub-tailscale-serve` waits for it, then publishes both pages (`journalctl -u hub-tailscale-serve`).
+3. Install Tailscale on the phone, same account. Leave the VPN on (or "on demand").
+4. **SSH key for the phone:** create one in the SSH app (Termius, Blink...), save its public key as `keys/phone.pub`, `git add keys/phone.pub`, `rebuild`. Only keys declared in this repo are accepted (no `~/.ssh/authorized_keys`, no passwords).
+5. Open WebUI: open it and **create your account right away**. The first account becomes admin. Later sign-ups wait for your approval.
+
+**Sleep:** a sleeping laptop can't be reached.
+- On AC (`stayAwakeOnAC`) it never suspends when idle or when the lid closes: it just locks.
+- On battery it suspends as usual. Use **SUPER+SHIFT+L** before leaving it (it locks, and stays awake until you unlock), or **Stay awake** on the page (on until you turn it off). Both block suspend, the lid switch and the suspend key. A critically low battery still shuts it down.
+
+Anyone on your tailnet reaches the control page and Open WebUI's login screen. Keep the tailnet to your own devices, or restrict `legion` ports 22, 443 and 8443 with a Tailscale ACL.
+
+### Images
+
+Open WebUI talks to ComfyUI (CUDA, on demand). Image generation and editing stay **off** until a model and a workflow are set up:
+1. Put the model files in `/var/lib/comfyui/models/<kind>/` (`diffusion_models`, `text_encoders`, `vae`...), as root.
+2. Admin Settings > Images in Open WebUI: paste the ComfyUI workflow (API format) for generation and for editing, map its nodes, turn them on.
+
+VRAM (12 GiB) is shared with the chat model. ComfyUI moves to RAM when it has to, Ollama doesn't: if an image fails with "out of memory", unload the chat model from the control page.
+
 ## Keybinds
 
 Your previous binds are kept (SUPER+Q kitty, C close, E files, V float, J split, L lock, M exit, 1-0 workspaces, S scratchpad). New or changed:
@@ -100,6 +136,7 @@ Your previous binds are kept (SUPER+Q kitty, C close, E files, V float, J split,
 | SUPER+R | app launcher (Quickshell, replaces wofi) |
 | SUPER+A | agent panel |
 | SUPER+\` | toggle the `agents` scratchpad; SUPER+SHIFT+\` sends a window there |
+| SUPER+SHIFT+L | lock, but stay awake until you unlock (to use it from the phone, see Remote) |
 | SUPER+SHIFT+S | send a window to the scratchpad (it used to *also* be bound to hyprshutdown; that bind is now SUPER+M only) |
 | SUPER+SHIFT+W | new random wallpaper from `~/Pictures/Wallpapers` |
 | Print / SHIFT+Print | screenshot region / full, copied and saved to `~/Pictures/Screenshots` |
@@ -112,7 +149,9 @@ Your previous binds are kept (SUPER+Q kitty, C close, E files, V float, J split,
 - **Hyprland:** `home/hypr/hyprland.lua`, then `rebuild`.
 - **Apps:** `home.packages` in `home/default.nix`.
 
-fish abbreviations: `rebuild`, `rebuild-test`, `preflight`, `update <input>` (one input), `update-all`, `clean`.
+fish abbreviations: `rebuild`, `rebuild-test`, `preflight`, `update <input>` (one input), `update-all`, `clean`, `updates`, `update-log`, `update-now`.
+
+Automatic maintenance: GC weekly (14 days), `auto-optimise-store`, 15 boot entries max, monthly btrfs scrub, fstrim, hourly btrbk snapshots. Once a week (on AC power), `home/maintenance.nix` runs `update-all` and builds the new system **without applying it**. A notification tells you when it is ready: `updates` shows what changed, then `preflight` → `rebuild-test` → `rebuild` (instant, already built), then commit `flake.lock`. If the build fails, `flake.lock` is put back as it was.
 
 Safer update loop: `update nixpkgs` → `preflight` → `rebuild-test` (live now, but **not** the boot default: a reboot brings back the previous system) → check the desktop and an agent → `rebuild`. Keep one known-good generation around until both boot entries work.
 

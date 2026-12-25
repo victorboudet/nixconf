@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0c10">
+<title>legion</title>
+<style>
+/*PALETTE*/
+* { box-sizing: border-box; margin: 0; }
+body {
+  background: var(--bg); color: var(--fg);
+  font: 15px/1.4 Inter, system-ui, sans-serif;
+  padding: max(16px, env(safe-area-inset-top)) 14px 32px;
+  max-width: 560px; margin: 0 auto;
+}
+header { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 14px; }
+h1 { font-size: 20px; font-weight: 600; }
+h2 { font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase;
+     color: var(--muted); margin: 22px 0 8px; }
+.meta { color: var(--subtle); font-size: 13px; text-align: right; }
+.card { background: var(--bgAlt); border: 1px solid var(--border); border-radius: 10px; }
+.row { display: flex; align-items: center; gap: 10px; padding: 12px 14px; min-height: 56px; }
+.row + .row { border-top: 1px solid var(--border); }
+.grow { flex: 1; min-width: 0; }
+.name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sub { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
+.dot.active { background: var(--green); }
+.dot.activating, .dot.deactivating { background: var(--yellow); }
+.dot.failed { background: var(--red); }
+button, a.btn {
+  font: inherit; font-size: 14px; color: var(--fg); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 8px; padding: 8px 14px;
+  min-width: 68px; text-align: center; text-decoration: none; cursor: pointer;
+}
+button:active, a.btn:active { background: var(--overlay); }
+button.go { color: var(--bg); background: var(--accent); border-color: var(--accent); }
+button.stop { color: var(--red); }
+button:disabled { opacity: .5; }
+.empty { color: var(--muted); padding: 14px; font-size: 14px; }
+#toast { position: fixed; left: 14px; right: 14px; bottom: max(14px, env(safe-area-inset-bottom));
+  max-width: 532px; margin: 0 auto; background: var(--overlay); border: 1px solid var(--border);
+  border-radius: 10px; padding: 12px 14px; font-size: 14px; display: none; white-space: pre-wrap; }
+#toast.err { border-color: var(--red); }
+code { font: 13px "JetBrainsMono Nerd Font", ui-monospace, monospace; color: var(--fgDim); }
+</style>
+</head>
+<body>
+<header>
+  <h1>legion</h1>
+  <div class="meta" id="meta">…</div>
+</header>
+
+<div class="card">
+  <div class="row">
+    <span class="dot" id="awake-dot"></span>
+    <div class="grow"><div class="name">Stay awake</div><div class="sub" id="awake-sub"></div></div>
+    <button id="awake-btn"></button>
+  </div>
+</div>
+
+<h2>Agents</h2>
+<div class="card" id="vms"><div class="empty">Loading…</div></div>
+
+<h2>Local models</h2>
+<div class="card">
+  <div class="row">
+    <span class="dot" id="ollama-dot"></span>
+    <div class="grow"><div class="name">Ollama</div><div class="sub" id="ollama-sub"></div></div>
+    <button id="ollama-btn"></button>
+  </div>
+  <div id="loaded"></div>
+  <div class="row">
+    <span class="dot" id="webui-dot"></span>
+    <div class="grow"><div class="name">Open WebUI</div><div class="sub">chat, images, pull and delete models</div></div>
+    <a class="btn" id="webui-open" hidden>Open</a>
+    <button id="webui-btn"></button>
+  </div>
+  <div class="row">
+    <span class="dot" id="comfy-dot"></span>
+    <div class="grow"><div class="name">ComfyUI (images)</div><div class="sub" id="comfy-sub"></div></div>
+    <button class="stop" id="comfy-btn" hidden>Stop</button>
+  </div>
+</div>
+
+<h2>Terminal</h2>
+<div class="card"><div class="row"><div class="grow sub">
+  From an SSH app: <code>ssh admin@legion</code>, then <code>agent attach &lt;name&gt;</code>.
+  Detach with <code>Ctrl-b d</code>; the agent keeps running.
+</div></div></div>
+
+<div id="toast"></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let busy = false;
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function toast(msg, err) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.className = err ? "err" : "";
+  t.style.display = "block";
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => (t.style.display = "none"), err ? 6000 : 2500);
+}
+
+async function act(action, target, label) {
+  if (busy) return;
+  busy = true;
+  document.querySelectorAll("button").forEach((b) => (b.disabled = true));
+  try {
+    const r = await fetch("/api/action", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Hub-Request": "1" },
+      body: JSON.stringify({ action, target }),
+    });
+    const j = await r.json();
+    if (r.ok && j.ok) toast(label + ": done");
+    else toast(label + ": " + (j.output || j.error || r.status), true);
+  } catch (e) {
+    toast(label + ": " + e, true);
+  } finally {
+    busy = false;
+    refresh();
+  }
+}
+
+function toggle(btn, dot, state, onLabel, onAct, offAct) {
+  const up = state === "active" || state === "activating";
+  dot.className = "dot " + state;
+  btn.textContent = up ? "Stop" : "Start";
+  btn.className = up ? "stop" : "go";
+  btn.onclick = () => (up ? offAct() : onAct());
+}
+
+function gib(bytes) { return (bytes / 2 ** 30).toFixed(1) + " GiB"; }
+
+function render(s) {
+  const p = s.power || {};
+  const bat = p.battery == null ? "" : p.battery + "%" + (p.charging ? " ⚡" : "");
+  $("meta").textContent = [bat, p.ac ? "on AC" : p.ac === false ? "on battery" : "",
+    "dGPU " + s.gpu].filter(Boolean).join(" · ");
+
+  const awake = s.awake === "active";
+  $("awake-dot").className = "dot " + s.awake;
+  $("awake-sub").textContent = awake ? "sleep and lid switch blocked"
+    : p.ac ? "on AC: no idle suspend anyway" : "idle suspend in 20 min";
+  $("awake-btn").textContent = awake ? "Off" : "On";
+  $("awake-btn").className = awake ? "stop" : "go";
+  $("awake-btn").onclick = () => act("awake", awake ? "off" : "on", "Stay awake");
+
+  const vms = $("vms");
+  vms.replaceChildren();
+  if (!s.ok) vms.append(el("div", "empty", s.error || "agent status failed"));
+  for (const vm of s.vms || []) {
+    const row = el("div", "row");
+    const dot = el("span", "dot");
+    const info = el("div", "grow");
+    info.append(el("div", "name", vm.name),
+      el("div", "sub", vm.state + " · " + vm.vcpu + " vCPU · " + vm.memory / 1024 + " GiB · " + vm.description));
+    const btn = el("button");
+    toggle(btn, dot, vm.state, vm.name,
+      () => act("start", vm.name, "Start " + vm.name),
+      () => confirm("Stop " + vm.name + "? Running agents in it are killed.") && act("stop", vm.name, "Stop " + vm.name));
+    row.append(dot, info, btn);
+    vms.append(row);
+  }
+
+  toggle($("ollama-btn"), $("ollama-dot"), s.ollama, "Ollama",
+    () => act("ollama", "start", "Ollama"), () => act("ollama", "stop", "Ollama"));
+  $("ollama-sub").textContent = s.ollama !== "active" ? s.ollama
+    : s.ollamaError ? s.ollamaError
+    : s.models.length + " installed, " + (s.loaded.length ? s.loaded.length + " on the GPU" : "none loaded");
+
+  const loaded = $("loaded");
+  loaded.replaceChildren();
+  for (const m of s.loaded || []) {
+    const row = el("div", "row");
+    const info = el("div", "grow");
+    const until = m.until ? new Date(m.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+    info.append(el("div", "name", m.name), el("div", "sub", gib(m.vram) + " VRAM" + (until ? " · unloads " + until : "")));
+    const btn = el("button", "stop", "Unload");
+    btn.onclick = () => act("unload", m.name, "Unload " + m.name);
+    row.append(el("span", "dot active"), info, btn);
+    loaded.append(row);
+  }
+
+  toggle($("webui-btn"), $("webui-dot"), s.webui, "Open WebUI",
+    () => act("webui", "start", "Open WebUI"), () => act("webui", "stop", "Open WebUI"));
+  const open = $("webui-open");
+  open.hidden = s.webui !== "active";
+  open.href = "https://" + location.hostname + "/"; // tailscale serve: Open WebUI on 443
+
+  const comfy = s.comfyui === "active" || s.comfyui === "activating";
+  $("comfy-dot").className = "dot " + s.comfyui;
+  $("comfy-sub").textContent = comfy ? "running, holds VRAM; stops after 15 idle minutes"
+    : "starts on the first image request";
+  $("comfy-btn").hidden = !comfy;
+  $("comfy-btn").onclick = () => act("comfyui", "stop", "ComfyUI");
+}
+
+async function refresh() {
+  if (busy) return;
+  try {
+    const r = await fetch("/api/status", { cache: "no-store" });
+    render(await r.json());
+  } catch (e) {
+    $("meta").textContent = "offline";
+  }
+}
+
+refresh();
+setInterval(refresh, 3000);
+document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && refresh());
+</script>
+</body>
+</html>

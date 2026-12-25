@@ -1,8 +1,11 @@
 { inputs, lib, pkgs, palette, ... }:
 let
   # Public key only. It is what the agent VMs accept for `ssh agent-<name>`.
-  # It is also authorized for admin here, but sshd is NOT enabled on this machine.
+  # It is also authorized for admin here; sshd listens on Tailscale only (hub.remote).
   sshKey = lib.removeSuffix "\n" (builtins.readFile ../../keys/admin.pub);
+  # Your phone's public key, for SSH over Tailscale. Optional: `git add keys/phone.pub`
+  # (a flake only sees files git tracks), then rebuild.
+  phoneKey = ../../keys/phone.pub;
 in
 {
   imports = [
@@ -18,6 +21,7 @@ in
     ../../modules/nixos/desktop.nix
     ../../modules/nixos/ollama.nix
     ../../modules/nixos/snapshots.nix
+    ../../modules/nixos/remote
     ../../modules/agents
   ];
 
@@ -65,6 +69,14 @@ in
         memory = 8192;
       };
     };
+  };
+
+  # ---- Phone control (Tailscale only) ---------------------------------------------
+  # SSH, the control page (http://legion:8800) and Open WebUI (http://legion:8080).
+  hub.remote = {
+    enable = true;
+    sshKeys = lib.optional (builtins.pathExists phoneKey)
+      (lib.removeSuffix "\n" (builtins.readFile phoneKey));
   };
 
   # ---- Home (dotfiles) -------------------------------------------------------

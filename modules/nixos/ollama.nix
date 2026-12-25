@@ -1,5 +1,6 @@
 # Local models on the RTX 5070 Ti.
-# Not started at boot: start it from the agent panel (SUPER+A) or `agent ollama start`.
+# Started at boot with hub.remote (always reachable from the phone), else on demand from
+# the agent panel (SUPER+A) or `agent ollama start`. An idle daemon leaves the dGPU asleep.
 # Models unload after OLLAMA_KEEP_ALIVE; the dGPU can then go back to sleep
 # (the daemon itself keeps running until you stop it).
 #
@@ -8,7 +9,7 @@
 #   10.77.0.1:11434  a filtering gateway for the agent VMs: list models, chat,
 #                    generate, embed. Model management is refused, so a guest cannot
 #                    download or delete models. Opened on the VM interfaces only.
-{ pkgs, lib, ... }:
+{ config, pkgs, lib, ... }:
 let
   gatewayIP = "10.77.0.1";
   port = 11434;
@@ -54,7 +55,7 @@ in
     };
   };
 
-  systemd.services.ollama.wantedBy = lib.mkForce [ ];
+  systemd.services.ollama.wantedBy = lib.mkForce (lib.optional config.hub.remote.enable "multi-user.target");
 
   # battery-saver boot: no NVIDIA driver, so run the CPU build instead of a CUDA one
   # that cannot find its GPU.

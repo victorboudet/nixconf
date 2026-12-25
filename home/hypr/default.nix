@@ -14,4 +14,25 @@ in
 {
   xdg.configFile."hypr/hyprland.lua".text = fill ./hyprland.lua;
   xdg.configFile."hypr/hyprlock.conf".text = fill ./hyprlock.conf;
+
+  # SUPER+SHIFT+L (hub-lock-awake): same lock, but yellow/cyan instead of blue/purple
+  # and a "stay awake" banner, so you can tell it from SUPER+L at a glance.
+  xdg.configFile."hypr/hyprlock-awake.conf".text = fill (builtins.toFile "hyprlock-awake.conf"
+    (builtins.replaceStrings
+      [ "rgba(@accent@ee) rgba(@accent2@ee)" ]
+      [ "rgba(@yellow@ee) rgba(@cyan@ee)" ]
+      (builtins.readFile ./hyprlock.conf) + ''
+
+        # Stay-awake banner
+        label {
+            monitor =
+            text = ● STAY AWAKE · no sleep, lid ignored
+            color = rgba(@yellow@ff)
+            font_size = 14
+            font_family = @monoFont@ Bold
+            position = 0, -110
+            halign = center
+            valign = center
+        }
+      ''));
 }
